@@ -3891,3 +3891,132 @@ button.link.strong {
   font-size: 11px;
   opacity: 0.7;
 }
+
+/* ───── Terminal under the tray: what Kurz runs, as shell commands ───── */
+
+.side {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.side .tray {
+  position: static;
+}
+
+.terminal {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: #141413;
+  color: #d9d7d0;
+  overflow: hidden;
+}
+
+.terminal header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.07);
+  background: #1b1b1a;
+}
+
+.terminal header .link {
+  font-size: 11.5px;
+  color: #8f8d87;
+}
+
+.terminal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ecebe7;
+}
+
+.terminal-title .muted {
+  color: #8f8d87;
+  font-size: 10px;
+}
+
+.terminal-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4a4945;
+}
+
+.terminal-dot.busy {
+  background: oklch(0.8 0.11 70);
+  animation: terminal-blink 1s ease-in-out infinite;
+}
+
+@keyframes terminal-blink {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.terminal-body {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 8px 12px 10px;
+  font: 400 11px/1.55 var(--mono);
+}
+
+.terminal-empty {
+  margin: 0;
+  color: #6f6d68;
+}
+
+.terminal-line + .terminal-line {
+  margin-top: 4px;
+}
+
+.terminal-cmd {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.terminal-prompt {
+  flex: none;
+  color: oklch(0.8 0.06 160);
+}
+
+.terminal-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #ecebe7;
+}
+
+.terminal-out {
+  padding-left: 13px;
+  color: #8f8d87;
+  overflow-wrap: anywhere;
+}
+
+.terminal-line.ok .terminal-out {
+  color: oklch(0.78 0.06 160);
+}
+
+.terminal-line.failed .terminal-out {
+  color: oklch(0.75 0.11 30);
+}
+
+.terminal-line.running .terminal-out {
+  color: oklch(0.85 0.08 75);
+}
+
+.terminal-ms {
+  color: #6f6d68;
+}

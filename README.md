@@ -31,6 +31,7 @@ Kurz scans your home folder, builds a size tree of every file and folder, sugges
 | **Clean up** screen: one table like Apps (item, what it is, risk, when it changed, size) with search, risk filters, sorting (size, oldest, risk, name) and optional grouping into *Safe to delete*, *Rebuildable*, *Take a look*; the tray starts empty and only you fill it; moving the "I need X GB" goal picks the safest items first | ✅ done |
 | "What is this?": clicking a row opens *What it is* and *After removal*, with *Show in Finder* and *Show on Map*; the owning app is found locally through macOS (its name, whether it's installed and running), with notes for opaque folders (e.g. `*.ShipIt` update files, the TypeScript cache); "Quit … first" and "App not installed" tags | ✅ done |
 | What's inside Docker, from *Choose* on its row: a bar of the disk image (in use, unused, selected) and tabs for images, containers, volumes and build cache, each piece ticked on its own and removed through Docker; in-use ones are kept and can be shown; the tray shows them as one Docker row | ✅ done |
+| Terminal under the tray: everything Kurz does this session (scans, moves to the Trash, deletions with a running file count, restores, Docker removals, reading apps), written as the shell command that would do the same, with how long it took and any error | ✅ done |
 | Cleaning that asks every time: to the Trash or permanently; Undo; "Empty from Trash" deletes only that cleanup's items | ✅ done |
 | **Map** screen: a calm two-level treemap colored by category; clicking a tile adds the folder to the tray shared with Clean up; › opens a folder; "Only removable" dims folders that may hold your own files | ✅ done |
 | **History** screen: space reclaimed, how fast the disk fills, a 30/90-day free space chart with cleanups marked, past cleanups with per-item restore from the Trash, folders that keep growing back | ✅ done |
@@ -311,6 +312,7 @@ kurz/
 │   ├── src/about.rs        # "what is this": owning app, notes for opaque folders
 │   ├── src/apps.rs         # installed apps, their data, leftovers of removed apps
 │   ├── src/docker.rs       # what's inside Docker, removed through its API
+│   ├── src/terminal.rs     # what Kurz did, as shell commands, for the terminal
 │   ├── src/cleanup.rs      # path checks, Trash, delete, restore
 │   ├── src/history.rs      # cleanups, free space, sizes over time (JSON)
 │   ├── src/cache.rs        # the last scan, saved compactly for the next launch

@@ -62,7 +62,7 @@ export function CleanUp(props: Props) {
     return [
       { pct: (safe / GB / maxGb) * 100, label: `safe only · ${Math.round(safe / GB)} GB` },
       { pct: (rebuild / GB / maxGb) * 100, label: `+ rebuildable · ${Math.round(rebuild / GB)} GB` },
-    ].filter((m) => m.pct > 0);
+    ].filter((m, i) => m.pct > 0 && (i === 0 || rebuild > safe));
   }, [items, maxGb]);
 
   const query = q.trim().toLowerCase();

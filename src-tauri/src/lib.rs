@@ -13,6 +13,7 @@ pub mod recommend;
 mod rules;
 pub mod scanner;
 mod settings;
+mod terminal;
 
 use std::collections::HashMap;
 use std::fs;
@@ -182,6 +183,8 @@ fn start_scan(app: AppHandle, state: State<AppState>, path: String) -> Result<()
     state.cancel.store(false, Ordering::SeqCst);
     let cancel = state.cancel.clone();
     let root = PathBuf::from(path);
+    let home = app.path().home_dir().unwrap_or_default();
+    let mut line = terminal::start(&app, format!("du -skx {}", terminal::path(&root, &home)));
 
     thread::spawn(move || {
         let progress = Progress::default();
@@ -223,6 +226,15 @@ fn start_scan(app: AppHandle, state: State<AppState>, path: String) -> Result<()
             Err(e) => (false, Some(e.to_string())),
         };
         state.scanning.store(false, Ordering::SeqCst);
+        let files = progress.files.load(Ordering::Relaxed);
+        match (&error, cancelled) {
+            (Some(e), _) => line.failed(e),
+            (None, true) => line.failed("cancelled"),
+            (None, false) => {
+                line.progress(format!("{} files", terminal::count(files)));
+                line.ok(None);
+            }
+        }
         let _ = app.emit(
             "scan-done",
             DoneEvent { root: root.to_string_lossy().into_owned(), cancelled, error, progress: ProgressEvent::from(&progress, started) },
@@ -416,7 +428,11 @@ struct CleanReport {
 /// For folders that change outside Kurz's own cleanups, like Docker's disk image.
 fn remeasure(app: &AppHandle, path: &Path) {
     let state = app.state::<AppState>();
-    let Some(fresh) = scanner::scan(path, &AtomicBool::new(false), &Progress::default()).ok().flatten() else { return };
+    let home = app.path().home_dir().unwrap_or_default();
+    let scanned = terminal::run(app, format!("du -skx {}", terminal::path(path, &home)), || {
+        scanner::scan(path, &AtomicBool::new(false), &Progress::default())
+    });
+    let Some(fresh) = scanned.ok().flatten() else { return };
     {
         let mut guard = state.result.lock().unwrap();
         let Some(result) = guard.as_mut() else { return };
@@ -512,14 +528,33 @@ fn run_cleanup(app: &AppHandle, items: Vec<CleanRequest>, mode: cleanup::Mode) -
             // Outside the scanned tree (e.g. /Applications), measure before it's gone.
             let outside = in_tree_size(&state, &p).is_none();
             let measured = if outside { apps::size_of(&p) } else { 0 };
+            let shown = terminal::path(&p, &home);
             let outcome = match mode {
-                cleanup::Mode::Trash => cleanup::move_to_trash(&p).map(Some),
-                cleanup::Mode::Delete => cleanup::delete_counting(&p, &mut |files| {
-                    if files % 1000 == 0 {
-                        let _ = app.emit("cleanup-progress", CleanProgress { done: done - 1, total, current: path.clone(), files });
+                cleanup::Mode::Trash => {
+                    let line = terminal::start(app, format!("mv {shown} ~/.Trash/"));
+                    let moved = cleanup::move_to_trash(&p);
+                    match &moved {
+                        Ok(to) => line.ok(Some(format!("→ {}", terminal::path(to, &home)))),
+                        Err(e) => line.failed(&e.to_string()),
                     }
-                })
-                .map(|_| None),
+                    moved.map(Some)
+                }
+                cleanup::Mode::Delete => {
+                    let mut line = terminal::start(app, format!("rm -rf {shown}"));
+                    let mut gone = 0;
+                    let deleted = cleanup::delete_counting(&p, &mut |files| {
+                        gone = files;
+                        if files.is_multiple_of(1000) {
+                            let _ = app.emit("cleanup-progress", CleanProgress { done: done - 1, total, current: path.clone(), files });
+                            line.progress(format!("{} files deleted", terminal::count(files)));
+                        }
+                    });
+                    match &deleted {
+                        Ok(()) => line.ok(Some(format!("{} files deleted", terminal::count(gone)))),
+                        Err(e) => line.failed(&e.to_string()),
+                    }
+                    deleted.map(|_| None)
+                }
             };
             match outcome {
                 Ok(trashed) => {
@@ -543,7 +578,11 @@ fn run_cleanup(app: &AppHandle, items: Vec<CleanRequest>, mode: cleanup::Mode) -
     // One password prompt for every app that needs it.
     if !needs_admin.is_empty() {
         let paths: Vec<PathBuf> = needs_admin.iter().map(|(_, p, _)| p.clone()).collect();
-        match cleanup::admin_remove(&paths, mode, &home) {
+        let shown: Vec<String> = paths.iter().map(|p| terminal::path(p, &home)).collect();
+        let verb = if mode == cleanup::Mode::Trash { "mv" } else { "rm -rf" };
+        let target = if mode == cleanup::Mode::Trash { " ~/.Trash/" } else { "" };
+        let command = format!("sudo {verb} {}{target}  # macOS asks for your password", shown.join(" "));
+        match terminal::run(app, command, || cleanup::admin_remove(&paths, mode, &home)) {
             Ok(destinations) => {
                 for ((index, path, size), trashed) in needs_admin.into_iter().zip(destinations) {
                     if fs::symlink_metadata(&path).is_ok() {
@@ -623,7 +662,9 @@ fn restore_cleanup(app: AppHandle, state: State<AppState>, id: String, paths: Op
                 continue;
             };
             let original = PathBuf::from(&removed.original);
-            match cleanup::restore(Path::new(trashed), &original) {
+            let home = app.path().home_dir().unwrap_or_default();
+            let command = format!("mv {} {}", terminal::path(Path::new(trashed), &home), terminal::path(&original, &home));
+            match terminal::run(&app, command, || cleanup::restore(Path::new(trashed), &original)) {
                 Ok(()) => {
                     removed.restored = true;
                     put_back_in_tree(&state, &original);
@@ -658,7 +699,8 @@ fn purge_cleanup(app: AppHandle, id: String) -> Result<Vec<Failure>, String> {
                 failed.push(Failure { path: removed.original.clone(), error: "Not in the Trash".into() });
                 continue;
             }
-            match cleanup::delete(&trashed) {
+            let home = trash.parent().unwrap_or(&trash);
+            match terminal::run(&app, format!("rm -rf {}", terminal::path(&trashed, home)), || cleanup::delete(&trashed)) {
                 Ok(()) => removed.trashed = None,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => removed.trashed = None,
                 Err(e) => failed.push(Failure { path: removed.original.clone(), error: e.to_string() }),
@@ -684,20 +726,32 @@ struct AppsProgress {
 async fn list_apps(app: AppHandle) -> Result<apps::AppsReport, String> {
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let line = terminal::start(&app, "mdls -name kMDItemLastUsedDate -raw /Applications/*.app ~/Applications/*.app");
+    let report = tauri::async_runtime::spawn_blocking(move || {
         apps::list(&home, |done, total, current| {
             let _ = handle.emit("apps-progress", AppsProgress { done, total, current: current.to_string() });
         })
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string());
+    match &report {
+        Ok(r) => line.ok(Some(format!("{} apps, {} leftovers", r.apps.len(), r.leftovers.len()))),
+        Err(e) => line.failed(e),
+    }
+    report
 }
 
 /// What's inside Docker, read from the Docker API in the background.
 #[tauri::command]
 async fn docker_report(app: AppHandle) -> Result<docker::Report, String> {
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || docker::report(&home)).await.map_err(|e| e.to_string())?
+    let line = terminal::start(&app, "docker system df -v  # images, containers, build cache");
+    let report = tauri::async_runtime::spawn_blocking(move || docker::report(&home)).await.map_err(|e| e.to_string())?;
+    match &report {
+        Ok(r) => line.ok(Some(format!("{} images, {} containers", r.images.len(), r.containers.len()))),
+        Err(e) => line.failed(e),
+    }
+    report
 }
 
 /// Measures Docker's disk image again: it changes when Docker frees space, not through Kurz.
@@ -712,7 +766,13 @@ fn remeasure_docker_data(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn docker_volumes(app: AppHandle) -> Result<Vec<docker::Item>, String> {
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || docker::volumes_report(&home)).await.map_err(|e| e.to_string())?
+    let line = terminal::start(&app, "docker system df -v  # volumes");
+    let volumes = tauri::async_runtime::spawn_blocking(move || docker::volumes_report(&home)).await.map_err(|e| e.to_string())?;
+    match &volumes {
+        Ok(v) => line.ok(Some(format!("{} volumes", v.len()))),
+        Err(e) => line.failed(e),
+    }
+    volumes
 }
 
 #[derive(Deserialize)]
@@ -739,7 +799,13 @@ fn run_docker_cleanup(app: &AppHandle, items: Vec<DockerRequest>) -> Result<Clea
     let (mut failed, mut cleaned) = (Vec::new(), Vec::new());
     for (done, item) in items.into_iter().enumerate() {
         let _ = app.emit("cleanup-progress", CleanProgress { done, total, current: item.label.clone(), files: 0 });
-        match docker::remove(&home, item.kind, &item.id) {
+        let command = match item.kind {
+            docker::Kind::Container => format!("docker rm {}", item.label),
+            docker::Kind::Image => format!("docker image rm {}", item.label),
+            docker::Kind::Volume => format!("docker volume rm {}", item.label),
+            docker::Kind::BuildCache => "docker builder prune --all --force".to_string(),
+        };
+        match terminal::run(app, command, || docker::remove(&home, item.kind, &item.id)) {
             Ok(reclaimed) => cleaned.push(history::CleanedItem {
                 size: reclaimed.unwrap_or(item.size),
                 paths: vec![history::Removed { original: format!("docker:{}", item.id), trashed: None, restored: false, in_trash: false }],
@@ -804,18 +870,29 @@ fn full_disk_access(app: AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn open_full_disk_access_settings() -> Result<(), String> {
-    access::open_settings().map_err(|e| e.to_string())
+fn open_full_disk_access_settings(app: AppHandle) -> Result<(), String> {
+    terminal::run(&app, "open 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles'", access::open_settings)
+        .map_err(|e| e.to_string())
 }
 
 /// Selects the item in a Finder window, as "Show in Finder" does elsewhere in macOS.
 #[tauri::command]
-fn show_in_finder(path: String) -> Result<(), String> {
+fn show_in_finder(app: AppHandle, path: String) -> Result<(), String> {
     if !Path::new(&path).is_absolute() {
         return Err("Not a full path".into());
     }
-    std::process::Command::new("/usr/bin/open").arg("-R").arg(&path).status().map_err(|e| e.to_string())?;
+    let home = app.path().home_dir().unwrap_or_default();
+    terminal::run(&app, format!("open -R {}", terminal::path(Path::new(&path), &home)), || {
+        std::process::Command::new("/usr/bin/open").arg("-R").arg(&path).status()
+    })
+    .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// What Kurz has done this session, as shell commands.
+#[tauri::command]
+fn get_terminal(terminal: State<terminal::Terminal>) -> Vec<terminal::Line> {
+    terminal.lines()
 }
 
 /// macOS applies a new Full Disk Access grant only after the app restarts.
@@ -838,6 +915,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
+        .manage(terminal::Terminal::default())
         .setup(|app| {
             let handle = app.handle();
             let settings = settings::load(&settings_path(handle)?);
@@ -891,6 +969,7 @@ pub fn run() {
             docker_remove,
             open_full_disk_access_settings,
             show_in_finder,
+            get_terminal,
             relaunch,
             set_menu_bar_settings
         ])

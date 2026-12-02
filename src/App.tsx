@@ -24,6 +24,9 @@ import {
   purgeCleanup,
   restoreCleanup,
   scanInfo,
+  getTerminal,
+  onTerminal,
+  type TerminalLine,
   showInFinder,
   startScan,
   type AppsReport,
@@ -49,6 +52,7 @@ import { HistoryView } from "./components/HistoryView";
 import { FullDiskAccess } from "./components/FullDiskAccess";
 import { AppsView } from "./components/AppsView";
 import { DockerPanel } from "./components/DockerPanel";
+import { Terminal } from "./components/Terminal";
 import { MoreMenu, ThemeToggle, type Theme } from "./components/HeaderMenu";
 import icon from "./assets/icon.png";
 import "./fonts.css";
@@ -102,6 +106,7 @@ function App() {
   const [dockerError, setDockerError] = useState<string | null>(null);
   const dockerLoading = useRef(false);
   const dockerGen = useRef(0);
+  const [terminalLines, setTerminalLines] = useState<TerminalLine[]>([]);
   const [page, setPage] = useState<Page>("cleanup");
   const [theme, setTheme] = useState<Theme>(storedTheme);
 
@@ -187,6 +192,16 @@ function App() {
         });
       }),
       onOpenSettings(() => setSettingsOpen(true)),
+      // Listen first, then read what's already there; a line comes again when it finishes.
+      onTerminal((line) =>
+        setTerminalLines((all) => {
+          const i = all.findIndex((l) => l.id === line.id);
+          return i >= 0 ? all.map((l) => (l.id === line.id ? line : l)) : [...all, line].slice(-300);
+        }),
+      ).then((off) => {
+        getTerminal().then((past) => setTerminalLines((now) => [...past.filter((p) => !now.some((l) => l.id === p.id)), ...now]), () => {});
+        return off;
+      }),
       onScanProgress(setProgress),
       onCleanupProgress((p) => setCleaning({ done: p.done, total: p.total, files: p.files })),
       onAppsProgress(setAppsProgress),
@@ -433,27 +448,30 @@ function App() {
   }
 
   const trayPanel = (onClean: boolean) => (
-    <Tray
-      entries={tray}
-      goal={onClean ? { gb: goal, maxGb } : undefined}
-      disk={disk}
-      cleaning={cleaning}
-      scanning={status === "scanning"}
-      report={report}
-      emptyHint={onClean ? "Drag the goal slider or click Add on any item." : "Click a tile to add that folder."}
-      onRemove={removeEntry}
-      onClear={() => {
-        setSelection([]);
-        setFolders([]);
-      }}
-      onClean={clean}
-      onUndo={undo}
-      onPurge={purge}
-      onDismiss={() => {
-        setReport(null);
-        setSelection([]);
-      }}
-    />
+    <div className="side">
+      <Tray
+        entries={tray}
+        goal={onClean ? { gb: goal, maxGb } : undefined}
+        disk={disk}
+        cleaning={cleaning}
+        scanning={status === "scanning"}
+        report={report}
+        emptyHint={onClean ? "Drag the goal slider or click Add on any item." : "Click a tile to add that folder."}
+        onRemove={removeEntry}
+        onClear={() => {
+          setSelection([]);
+          setFolders([]);
+        }}
+        onClean={clean}
+        onUndo={undo}
+        onPurge={purge}
+        onDismiss={() => {
+          setReport(null);
+          setSelection([]);
+        }}
+      />
+      <Terminal lines={terminalLines} />
+    </div>
   );
 
   // Something is on screen to show: a finished scan, or the one before while a new one runs.

@@ -253,3 +253,17 @@ export const dockerRemove = (items: { kind: DockerKind; id: string; label: strin
 export const remeasureDockerData = () => invoke<void>("remeasure_docker_data");
 /** The scan changed outside a full scan, e.g. Docker's folder was measured again. */
 export const onScanUpdated = (cb: () => void): Promise<UnlistenFn> => listen("scan-updated", () => cb());
+
+export interface TerminalLine {
+  id: number;
+  at: number;
+  /** What Kurz did, as the shell command that would do the same. */
+  command: string;
+  status: "running" | "ok" | "failed";
+  detail: string | null;
+  ms: number | null;
+}
+
+export const getTerminal = () => invoke<TerminalLine[]>("get_terminal");
+export const onTerminal = (cb: (line: TerminalLine) => void): Promise<UnlistenFn> =>
+  listen<TerminalLine>("terminal", (e) => cb(e.payload));
