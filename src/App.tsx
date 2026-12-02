@@ -111,7 +111,7 @@ function App() {
   const [selection, setSelection] = useState<string[]>([]);
   /** Folders added from the Map, sharing the tray with the recommendations. */
   const [folders, setFolders] = useState<TrayEntry[]>([]);
-  const [cleaning, setCleaning] = useState<{ done: number; total: number } | null>(null);
+  const [cleaning, setCleaning] = useState<{ done: number; total: number; files?: number } | null>(null);
   const [report, setReport] = useState<CleanReport | null>(null);
   /** When the scan on screen was made (Unix seconds), from this session or the last one. */
   const [scannedAt, setScannedAt] = useState<number | null>(null);
@@ -188,7 +188,7 @@ function App() {
       }),
       onOpenSettings(() => setSettingsOpen(true)),
       onScanProgress(setProgress),
-      onCleanupProgress((p) => setCleaning({ done: p.done, total: p.total })),
+      onCleanupProgress((p) => setCleaning({ done: p.done, total: p.total, files: p.files })),
       onAppsProgress(setAppsProgress),
       onScanDone((d) => {
         const failed = d.cancelled || !!d.error;

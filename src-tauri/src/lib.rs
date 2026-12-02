@@ -392,6 +392,8 @@ struct CleanProgress {
     done: usize,
     total: usize,
     current: String,
+    /// Files deleted so far in `current`, for folders that hold many.
+    files: u64,
 }
 
 #[derive(Serialize)]
@@ -493,7 +495,7 @@ fn run_cleanup(app: &AppHandle, items: Vec<CleanRequest>, mode: cleanup::Mode) -
     for (index, item) in items.into_iter().enumerate() {
         let (mut size, mut removed) = (0, Vec::new());
         for path in item.paths {
-            let _ = app.emit("cleanup-progress", CleanProgress { done, total, current: path.clone() });
+            let _ = app.emit("cleanup-progress", CleanProgress { done, total, current: path.clone(), files: 0 });
             done += 1;
             let p = PathBuf::from(&path);
             let is_app = p.extension().is_some_and(|e| e == "app");
@@ -512,7 +514,12 @@ fn run_cleanup(app: &AppHandle, items: Vec<CleanRequest>, mode: cleanup::Mode) -
             let measured = if outside { apps::size_of(&p) } else { 0 };
             let outcome = match mode {
                 cleanup::Mode::Trash => cleanup::move_to_trash(&p).map(Some),
-                cleanup::Mode::Delete => cleanup::delete(&p).map(|_| None),
+                cleanup::Mode::Delete => cleanup::delete_counting(&p, &mut |files| {
+                    if files % 1000 == 0 {
+                        let _ = app.emit("cleanup-progress", CleanProgress { done: done - 1, total, current: path.clone(), files });
+                    }
+                })
+                .map(|_| None),
             };
             match outcome {
                 Ok(trashed) => {
@@ -731,7 +738,7 @@ fn run_docker_cleanup(app: &AppHandle, items: Vec<DockerRequest>) -> Result<Clea
     let total = items.len();
     let (mut failed, mut cleaned) = (Vec::new(), Vec::new());
     for (done, item) in items.into_iter().enumerate() {
-        let _ = app.emit("cleanup-progress", CleanProgress { done, total, current: item.label.clone() });
+        let _ = app.emit("cleanup-progress", CleanProgress { done, total, current: item.label.clone(), files: 0 });
         match docker::remove(&home, item.kind, &item.id) {
             Ok(reclaimed) => cleaned.push(history::CleanedItem {
                 size: reclaimed.unwrap_or(item.size),

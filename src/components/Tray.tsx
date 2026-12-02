@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CleanMode, CleanReport, DiskInfo } from "../lib/api";
-import { formatBytes } from "../lib/format";
+import { formatBytes, formatCount } from "../lib/format";
 import { GB, RISKS, dockerSummary, items, type TrayEntry } from "../lib/tray";
 
 const total = (entries: TrayEntry[]) => entries.reduce((sum, e) => sum + e.size, 0);
@@ -10,7 +10,7 @@ interface TrayProps {
   /** Clean up shows progress toward a goal; the Map just says the tray is shared. */
   goal?: { gb: number; maxGb: number };
   disk: DiskInfo | null;
-  cleaning: { done: number; total: number } | null;
+  cleaning: { done: number; total: number; files?: number } | null;
   /** Cleaning waits for a running scan, which would otherwise still count what's removed. */
   scanning: boolean;
   report: CleanReport | null;
@@ -201,7 +201,7 @@ export function Tray(props: TrayProps) {
       <div className="tray-actions">
         <button className="cta" disabled={empty || !!cleaning || props.scanning} onClick={() => setSheet(true)}>
           {cleaning
-            ? `Cleaning… ${cleaning.done}/${cleaning.total}`
+            ? `Cleaning… ${Math.min(cleaning.done + 1, cleaning.total)}/${cleaning.total}${cleaning.files ? ` · ${formatCount(cleaning.files)} files deleted` : ""}`
             : props.scanning
               ? "Wait for the scan to finish"
               : empty

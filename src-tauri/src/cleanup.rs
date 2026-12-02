@@ -60,8 +60,28 @@ pub fn move_to_trash(path: &Path) -> io::Result<PathBuf> {
 
 /// Removes `path` for good. Symlinks are removed, never followed.
 pub fn delete(path: &Path) -> io::Result<()> {
-    let meta = fs::symlink_metadata(path)?;
-    if meta.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) }
+    delete_counting(path, &mut |_| {})
+}
+
+/// Deletes like `delete`, calling `removed` with the running count of files gone, so a folder with
+/// a hundred thousand files (a browser cache) can show progress. Symlinks are removed, never followed.
+pub fn delete_counting(path: &Path, removed: &mut dyn FnMut(u64)) -> io::Result<()> {
+    let mut count = 0;
+    remove_tree(path, &mut count, removed)
+}
+
+fn remove_tree(path: &Path, count: &mut u64, removed: &mut dyn FnMut(u64)) -> io::Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
+        for entry in fs::read_dir(path)? {
+            remove_tree(&entry?.path(), count, removed)?;
+        }
+        fs::remove_dir(path)
+    } else {
+        fs::remove_file(path)?;
+        *count += 1;
+        removed(*count);
+        Ok(())
+    }
 }
 
 /// Quotes a string for /bin/sh.
@@ -250,5 +270,24 @@ mod tests {
 
         fs::create_dir(home.join("again")).unwrap();
         assert!(restore(&home.join("again"), &home.join("a/b")).is_err());
+    }
+
+    #[test]
+    fn deletes_a_tree_counting_files_without_following_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("keep"), b"x").unwrap();
+        let dir = tmp.path().join("cache");
+        fs::create_dir_all(dir.join("a/b")).unwrap();
+        for f in ["1", "a/2", "a/b/3"] {
+            fs::write(dir.join(f), b"x").unwrap();
+        }
+        std::os::unix::fs::symlink(&outside, dir.join("link")).unwrap();
+        let mut last = 0;
+        delete_counting(&dir, &mut |n| last = n).unwrap();
+        assert!(!dir.exists());
+        assert_eq!(last, 4, "three files and the link");
+        assert!(outside.join("keep").exists(), "the link's target is untouched");
     }
 }
