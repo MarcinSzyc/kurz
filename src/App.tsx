@@ -127,6 +127,19 @@ function App() {
     diskInfo(path).then(setDisk, fail);
   }
 
+  // Free space changes on its own (downloads, Docker, macOS updates): keep the header current,
+  // like the menu bar, every minute and whenever the window comes back to the front.
+  useEffect(() => {
+    if (!home) return;
+    const update = () => diskInfo(home).then(setDisk, () => {});
+    const timer = window.setInterval(update, 60_000);
+    window.addEventListener("focus", update);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", update);
+    };
+  }, [home]);
+
   function open(path: string | null) {
     getTree(path, MAP_DEPTH).then(setNode, fail);
   }
