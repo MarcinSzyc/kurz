@@ -235,6 +235,11 @@ export function HowItWorks({ onClose }: { onClose: () => void }) {
                       </div>
                     ))}
                   </div>
+                  <p className="how-note">
+                    Docker’s images, containers and volumes, and Xcode’s simulator runtimes (in /System/Library/AssetsV2, outside your home folder) are never deleted as
+                    files: Kurz asks Docker, or Xcode with <code>simctl runtime delete</code>, to remove them. Both are for good, with no Trash, and the confirmation says
+                    so. Neither is ever picked by the goal.
+                  </p>
                 </section>
               </>
             )}

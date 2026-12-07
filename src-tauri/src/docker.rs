@@ -89,7 +89,7 @@ fn project(v: &Value) -> Option<String> {
     v["Labels"]["com.docker.compose.project"].as_str().map(str::to_string)
 }
 
-fn rfc3339(s: &str) -> i64 {
+pub(crate) fn rfc3339(s: &str) -> i64 {
     // "2026-09-08T15:27:07Z" or with fractions: date and time are enough here.
     let (date, time) = s.split_once('T').unwrap_or(("", ""));
     let d: Vec<i64> = date.split('-').filter_map(|x| x.parse().ok()).collect();

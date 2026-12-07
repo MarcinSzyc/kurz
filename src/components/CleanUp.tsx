@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { Recommendation, Risk } from "../lib/api";
 import { formatBytes } from "../lib/format";
-import { GB, KIND_HUES, RISKS, ago, items as itemsLabel, sizeOf } from "../lib/tray";
+import { GB, KIND_HUES, RISKS, SIMULATOR_RULE, ago, items as itemsLabel, sizeOf } from "../lib/tray";
 
 type Filter = "all" | Risk;
 type Sort = "size" | "oldest" | "risk" | "name";
@@ -57,8 +57,10 @@ export function CleanUp(props: Props) {
   const largest = Math.max(1, ...items.map((i) => i.size));
 
   const marks = useMemo(() => {
-    const safe = sizeOf(items, "safe");
-    const rebuild = safe + sizeOf(items, "rebuildable");
+    // What the goal can pick: Docker and simulator runtimes are picked by hand.
+    const pickable = items.filter((i) => i.rule !== "docker-data" && i.rule !== SIMULATOR_RULE);
+    const safe = sizeOf(pickable, "safe");
+    const rebuild = safe + sizeOf(pickable, "rebuildable");
     return [
       { pct: (safe / GB / maxGb) * 100, label: `safe only · ${Math.round(safe / GB)} GB` },
       { pct: (rebuild / GB / maxGb) * 100, label: `+ rebuildable · ${Math.round(rebuild / GB)} GB` },
@@ -89,6 +91,7 @@ export function CleanUp(props: Props) {
                 <span>{item.label}</span>
                 {item.owner?.running && <span className="tag warn">Quit {item.owner.name} first</span>}
                 {item.owner && !item.owner.installed && <span className="tag ok">App not installed</span>}
+                {item.warning && <span className="tag warn">{item.warning}</span>}
               </div>
               <span className="mono muted" title={item.paths.join("\n")}>
                 {item.location}
@@ -99,7 +102,9 @@ export function CleanUp(props: Props) {
             {item.kind}
           </span>
           <span className={`badge small risk-${item.risk}`}>{RISKS.find((r) => r.id === item.risk)?.badge}</span>
-          <span className="cu-changed">{ago(item.modified)}</span>
+          <span className="cu-changed" title={item.rule === SIMULATOR_RULE ? "Last used" : undefined}>
+            {item.modified > 0 ? ago(item.modified) : "never used"}
+          </span>
           <div className="cu-size">
             <span className="mono">{formatBytes(item.size)}</span>
             {pieces && breakdown!.sub && <span className="cu-sub">{breakdown!.sub}</span>}
@@ -133,9 +138,12 @@ export function CleanUp(props: Props) {
               <button className="small-btn" onClick={() => props.onShowInFinder(item.paths[0])}>
                 Show in Finder
               </button>
-              <button className="small-btn" onClick={() => props.onShowOnMap(item)}>
-                Show on Map
-              </button>
+              {/* Simulator runtimes live outside the scanned home folder, so the Map doesn't have them. */}
+              {item.rule !== SIMULATOR_RULE && (
+                <button className="small-btn" onClick={() => props.onShowOnMap(item)}>
+                  Show on Map
+                </button>
+              )}
               <span className="mono muted">{item.paths.length > 1 ? `${item.paths.length} folders · ${item.location}` : item.location}</span>
             </div>
           </div>
@@ -235,7 +243,8 @@ export function CleanUp(props: Props) {
                 const group = list.filter((i) => i.risk === risk.id);
                 if (!group.length) return null;
                 const shut = collapsed.includes(risk.id);
-                const plain = group.filter((i) => !isBreakdown(i)).map((i) => i.id);
+                // Simulator runtimes go in one by one, like Docker's pieces, never with "Add all".
+                const plain = group.filter((i) => !isBreakdown(i) && i.rule !== SIMULATOR_RULE).map((i) => i.id);
                 const allIn = plain.length > 0 && plain.every((id) => selected.includes(id));
                 return (
                   <Fragment key={risk.id}>

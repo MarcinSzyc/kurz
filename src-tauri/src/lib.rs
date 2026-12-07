@@ -13,6 +13,7 @@ pub mod recommend;
 mod rules;
 pub mod scanner;
 mod settings;
+mod simulators;
 mod terminal;
 
 use std::collections::HashMap;
@@ -838,6 +839,64 @@ async fn docker_remove(app: AppHandle, items: Vec<DockerRequest>) -> Result<Clea
     tauri::async_runtime::spawn_blocking(move || run_docker_cleanup(&handle, items)).await.map_err(|e| e.to_string())?
 }
 
+/// Xcode's simulator runtimes as Clean up rows; none without Xcode.
+#[tauri::command]
+async fn simulator_runtimes(app: AppHandle) -> Result<Vec<recommend::Item>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtimes = terminal::run(&app, "xcrun simctl runtime list -j  # iOS Simulator runtimes", simulators::list)?;
+        Ok(runtimes.iter().map(simulators::item).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SimulatorRequest {
+    id: String,
+    label: String,
+    size: u64,
+}
+
+/// Has Xcode delete simulator runtimes, one at a time. Permanent: there's no Trash for them.
+#[tauri::command]
+async fn simulator_remove(app: AppHandle, items: Vec<SimulatorRequest>) -> Result<CleanReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let total = items.len();
+        let (mut failed, mut cleaned) = (Vec::new(), Vec::new());
+        for (done, item) in items.into_iter().enumerate() {
+            let _ = app.emit("cleanup-progress", CleanProgress { done, total, current: item.label.clone(), files: 0 });
+            match terminal::run(&app, format!("xcrun simctl runtime delete {}", item.id), || simulators::delete(&item.id)) {
+                Ok(()) => cleaned.push(history::CleanedItem {
+                    size: item.size,
+                    paths: vec![history::Removed {
+                        original: format!("simctl:{}", item.id),
+                        trashed: None,
+                        restored: false,
+                        in_trash: false,
+                    }],
+                    label: item.label,
+                }),
+                Err(error) => failed.push(Failure { path: item.label, error }),
+            }
+        }
+        let cleanup = (!cleaned.is_empty()).then(|| history::Cleanup {
+            id: format!("{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()),
+            at: now(),
+            mode: cleanup::Mode::Delete,
+            items: cleaned,
+        });
+        if let Some(c) = &cleanup {
+            history::update(&history_path(&app)?, |h| h.cleanups.push(c.clone())).map_err(|e| e.to_string())?;
+            // macOS frees the disk image's space a little after Xcode lets go of it.
+            MenuBar::refresh_after(&app, &[Duration::from_secs(10), Duration::from_secs(60)]);
+        }
+        Ok(CleanReport { freed: cleanup.as_ref().map_or(0, |c| c.freed()), cleanup, failed })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ScanInfo {
@@ -967,6 +1026,8 @@ pub fn run() {
             docker_volumes,
             remeasure_docker_data,
             docker_remove,
+            simulator_runtimes,
+            simulator_remove,
             open_full_disk_access_settings,
             show_in_finder,
             get_terminal,

@@ -114,6 +114,8 @@ export interface Recommendation {
   after: string;
   /** The app it belongs to, when Kurz can tell. */
   owner: { name: string; installed: boolean; running: boolean } | null;
+  /** A reason to think twice, shown as a tag, e.g. "3 simulators use it". */
+  warning: string | null;
 }
 
 export type CleanMode = "trash" | "delete";
@@ -250,6 +252,10 @@ export const dockerReport = () => invoke<DockerReport>("docker_report");
 export const dockerVolumes = () => invoke<DockerItem[]>("docker_volumes");
 export const dockerRemove = (items: { kind: DockerKind; id: string; label: string; size: number }[]) =>
   invoke<CleanReport>("docker_remove", { items });
+/** Xcode's simulator runtimes, as Clean up rows (rule `simulator-runtime`); none without Xcode. */
+export const simulatorRuntimes = () => invoke<Recommendation[]>("simulator_runtimes");
+/** Has Xcode delete simulator runtimes (`simctl runtime delete`), for good. */
+export const simulatorRemove = (items: { id: string; label: string; size: number }[]) => invoke<CleanReport>("simulator_remove", { items });
 export const remeasureDockerData = () => invoke<void>("remeasure_docker_data");
 /** The scan changed outside a full scan, e.g. Docker's folder was measured again. */
 export const onScanUpdated = (cb: () => void): Promise<UnlistenFn> => listen("scan-updated", () => cb());

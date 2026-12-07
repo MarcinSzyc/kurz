@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CleanMode, CleanReport, DiskInfo } from "../lib/api";
 import { formatBytes, formatCount } from "../lib/format";
-import { GB, RISKS, dockerSummary, items, type TrayEntry } from "../lib/tray";
+import { GB, RISKS, dockerSummary, items, removedForGood, type TrayEntry } from "../lib/tray";
 
 const total = (entries: TrayEntry[]) => entries.reduce((sum, e) => sum + e.size, 0);
 
@@ -50,7 +50,7 @@ export function Tray(props: TrayProps) {
   const cleanup = report?.cleanup ?? null;
   const inTrash = cleanup?.mode === "trash" && cleanup.items.some((i) => i.paths.some((p) => p.trashed && !p.restored));
   // What waits in the Trash; Docker frees its part right away.
-  const trashed = cleanup ? cleanup.items.filter((i) => !i.paths.every((p) => p.original.startsWith("docker:"))).reduce((s, i) => s + i.size, 0) : 0;
+  const trashed = cleanup ? cleanup.items.filter((i) => !i.paths.every((p) => /^(docker|simctl):/.test(p.original))).reduce((s, i) => s + i.size, 0) : 0;
 
   if (cleanup && report) {
     return (
@@ -243,7 +243,8 @@ function ConfirmSheet({
   // A deliberate tick before anything is removed, so a stray click or Enter can't do it.
   const [checked, setChecked] = useState(false);
   const sum = total(entries);
-  const permanent = mode === "delete" || entries.some((e) => e.docker);
+  const permanent = mode === "delete" || entries.some(removedForGood);
+  const simulators = entries.filter((e) => e.simulator);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
@@ -294,6 +295,12 @@ function ConfirmSheet({
             option you pick: no Trash, no Undo. Docker Desktop gives the space back to macOS over a few minutes.
           </p>
         )}
+        {simulators.length > 0 && (
+          <p className="note warn sheet-note">
+            Xcode deletes {simulators.length === 1 ? "the simulator runtime" : `the ${simulators.length} simulator runtimes`} for good, whichever option you pick: no
+            Trash, no Undo. Download one again in Xcode › Settings › Components.
+          </p>
+        )}
         {entries.some((e) => e.quitsApp) && (
           <p className="note warn sheet-note">Kurz will ask {entries.flatMap((e) => (e.quitsApp ? [e.quitsApp] : [])).join(", ")} to quit first.</p>
         )}
@@ -323,7 +330,7 @@ function ConfirmSheet({
           <i className="toggle-track" />
           <span>
             I've checked {items(entries.length)}
-            {permanent ? (mode === "delete" ? " and know this can't be undone" : " and know Docker's part can't be undone") : ""}
+            {permanent ? (mode === "delete" ? " and know this can't be undone" : entries.every(removedForGood) ? " and know this can't be undone" : " and know part of it can't be undone") : ""}
           </span>
         </label>
         <div className="confirm-actions">

@@ -81,17 +81,28 @@ export interface TrayEntry {
   quitsApp?: string;
   /** Removed through Docker rather than as files. */
   docker?: { kind: DockerItem["kind"]; id: string };
+  /** A simulator runtime, removed by Xcode (`simctl runtime delete <id>`) rather than as files. */
+  simulator?: string;
 }
+
+/** Rule of Xcode's simulator runtimes, which live outside the home folder. */
+export const SIMULATOR_RULE = "simulator-runtime";
+
+/** Removed by Docker or Xcode for good, rather than as files that can go to the Trash. */
+export const removedForGood = (e: TrayEntry) => !!(e.docker || e.simulator);
 
 export const fromRecommendation = (r: Recommendation): TrayEntry => ({
   runningApp: r.owner?.running ? r.owner.name : undefined,
   key: r.id,
   label: r.label,
   location: r.location,
-  paths: r.paths,
+  // A runtime's disk image is Xcode's to delete: no paths, so Kurz never touches its files.
+  paths: r.rule === SIMULATOR_RULE ? [] : r.paths,
   size: r.size,
   risk: r.risk,
   category: r.category,
+  simulator: r.rule === SIMULATOR_RULE ? r.id.replace(/^sim:/, "") : undefined,
+  note: r.rule === SIMULATOR_RULE && r.warning && /use it/.test(r.warning) ? `${r.label}: ${r.warning}; they stop working until it's downloaded again.` : undefined,
 });
 
 const tilde = (path: string, home: string) => (path.startsWith(home) ? "~" + path.slice(home.length) : path);
@@ -177,7 +188,7 @@ export const items = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
  */
 export function addEntry(extras: TrayEntry[], selected: string[], items: Recommendation[], entry: TrayEntry) {
   return {
-    // Docker items have no paths, so a folder never contains them.
+    // Docker items and simulator runtimes have no paths, so a folder never contains them.
     extras: [...extras.filter((e) => e.paths.length === 0 || !e.paths.every((p) => covers(entry, p))), entry],
     selected: selected.filter((id) => !items.find((i) => i.id === id)?.paths.every((p) => covers(entry, p))),
   };

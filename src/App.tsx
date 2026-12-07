@@ -20,6 +20,8 @@ import {
   onScanLoaded,
   onScanUpdated,
   remeasureDockerData,
+  simulatorRemove,
+  simulatorRuntimes,
   onScanProgress,
   purgeCleanup,
   restoreCleanup,
@@ -42,7 +44,7 @@ import {
   type TreeNode,
 } from "./lib/api";
 import { formatBytes, formatCount, formatDuration } from "./lib/format";
-import { GB, addEntry, autoPick, covers, dockerSummary, fromFolder, fromRecommendation, sizeOf, type TrayEntry } from "./lib/tray";
+import { GB, SIMULATOR_RULE, addEntry, autoPick, covers, dockerSummary, fromFolder, fromRecommendation, removedForGood, sizeOf, type TrayEntry } from "./lib/tray";
 import { CleanUp } from "./components/CleanUp";
 import { MapView } from "./components/MapView";
 import { Tray } from "./components/Tray";
@@ -145,7 +147,9 @@ function App() {
   }
 
   async function refreshRecommendations() {
-    const next = await getRecommendations();
+    // Simulator runtimes live outside the scanned folder: Xcode lists them, next to the rules' picks.
+    const [found, simulators] = await Promise.all([getRecommendations(), simulatorRuntimes().catch(() => [] as Recommendation[])]);
+    const next = [...found, ...simulators];
     setItems(next);
     return next;
   }
@@ -283,9 +287,10 @@ function App() {
   }
 
   async function clean(chosen: TrayEntry[], mode: CleanMode) {
-    const files = chosen.filter((e) => !e.docker);
+    const files = chosen.filter((e) => !removedForGood(e));
     const dockerItems = chosen.filter((e) => e.docker);
-    setCleaning({ done: 0, total: files.reduce((n, i) => n + i.paths.length, 0) + dockerItems.length });
+    const runtimes = chosen.filter((e) => e.simulator);
+    setCleaning({ done: 0, total: files.reduce((n, i) => n + i.paths.length, 0) + dockerItems.length + runtimes.length });
     try {
       const fileReport = files.length
         ? await cleanUp(
@@ -296,8 +301,9 @@ function App() {
       const dockerReportResult = dockerItems.length
         ? await dockerRemove(dockerItems.map((e) => ({ kind: e.docker!.kind, id: e.docker!.id, label: e.label, size: e.size })))
         : null;
+      const simulatorReport = runtimes.length ? await simulatorRemove(runtimes.map((e) => ({ id: e.simulator!, label: e.label, size: e.size }))) : null;
       // One summary for the tray; Undo applies to the files part, which went to the Trash.
-      const parts = [fileReport, dockerReportResult].filter((r): r is CleanReport => r !== null);
+      const parts = [fileReport, dockerReportResult, simulatorReport].filter((r): r is CleanReport => r !== null);
       const cleanups = parts.flatMap((r) => (r.cleanup ? [r.cleanup] : []));
       const result: CleanReport = {
         freed: parts.reduce((s, r) => s + r.freed, 0),
@@ -351,7 +357,7 @@ function App() {
     // Docker's disk image as a whole and pieces of it never both: the pieces win.
     .filter((i) => selected.includes(i.id) && !(hasDockerItems && i.rule === "docker-data"))
     .map(fromRecommendation)
-    .filter((e) => !e.paths.every((p) => folders.some((f) => covers(f, p))));
+    .filter((e) => e.paths.length === 0 || !e.paths.every((p) => folders.some((f) => covers(f, p))));
   const tray = [...recEntries, ...folders];
   const maxGb = Math.max(1, Math.ceil(sizeOf(items) / GB));
 
@@ -580,9 +586,9 @@ function App() {
           maxGb={maxGb}
           onGoal={(g) => {
             // Moving the slider is the user asking for this much: pick it once, then it's a plain list.
-            // Docker is picked piece by piece, so the goal leaves it out.
+            // Docker is picked piece by piece and simulator runtimes one by one, so the goal leaves them out.
             setGoal(g);
-            setSelection(autoPick(items.filter((i) => i.rule !== "docker-data"), g * GB));
+            setSelection(autoPick(items.filter((i) => i.rule !== "docker-data" && i.rule !== SIMULATOR_RULE), g * GB));
           }}
           onToggle={toggleRec}
           onSetMany={setMany}

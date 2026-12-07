@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InstalledApp, Recommendation, Risk, TreeNode } from "./api";
-import { GB, addEntry, ago, autoPick, covers, dockerStatus, dockerSummary, fromApp, fromDocker, fromFolder, fromLeftover, fromRecommendation, items, riskOfFolder } from "./tray";
+import { GB, addEntry, ago, autoPick, covers, dockerStatus, dockerSummary, fromApp, fromDocker, fromFolder, fromLeftover, fromRecommendation, items, removedForGood, riskOfFolder } from "./tray";
 
 const rec = (id: string, risk: Risk, gb: number, path = `/Users/me/${id}`): Recommendation => ({
   id,
@@ -16,6 +16,7 @@ const rec = (id: string, risk: Risk, gb: number, path = `/Users/me/${id}`): Reco
   kind: "App cache",
   after: "",
   owner: null,
+  warning: null,
 });
 
 const node = (path: string, category: TreeNode["category"], name = path.split("/").pop()!): TreeNode => ({
@@ -215,5 +216,32 @@ describe("dockerStatus", () => {
       { label: "2 images", size: 2 },
       { label: "1 volume", size: 4 },
     ]);
+  });
+});
+
+describe("simulator runtimes", () => {
+  const runtime: Recommendation = {
+    ...rec("sim:B041E4BD-EC03-4715-B6CC-5FD71977F96D", "rebuildable", 8.4),
+    rule: "simulator-runtime",
+    paths: ["/System/Library/AssetsV2/x.dmg"],
+    warning: "11 simulators use it",
+  };
+
+  it("leave the disk image's files alone and go through Xcode, for good", () => {
+    const e = fromRecommendation(runtime);
+    expect(e.paths).toEqual([]);
+    expect(e.simulator).toBe("B041E4BD-EC03-4715-B6CC-5FD71977F96D");
+    expect(removedForGood(e)).toBe(true);
+    expect(e.note).toMatch(/11 simulators use it/);
+  });
+
+  it("are never inside a folder picked on the Map", () => {
+    const folder = { key: "path:/", label: "/", location: "", paths: ["/"], size: 1, risk: "takeALook" as Risk, category: "other" as const };
+    const next = addEntry([fromRecommendation(runtime)], [], [runtime], folder);
+    expect(next.extras.map((e) => e.key)).toContain(runtime.id);
+  });
+
+  it("are the only recommendations removed for good", () => {
+    expect(removedForGood(fromRecommendation(rec("npm", "safe", 1)))).toBe(false);
   });
 });

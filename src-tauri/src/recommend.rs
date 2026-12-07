@@ -35,6 +35,8 @@ pub struct Item {
     pub after: String,
     /// The app it belongs to, when Kurz can tell.
     pub owner: Option<Owner>,
+    /// A reason to think twice, shown as a tag, e.g. "3 simulators use it".
+    pub warning: Option<String>,
 }
 
 struct Match {
@@ -170,6 +172,7 @@ fn to_items(rule: &Rule, matches: Vec<Match>, home: &Path) -> Vec<Item> {
                     kind: String::new(),
                     after: String::new(),
                     owner: None,
+                    warning: None,
                 }
             })
             .collect(),
@@ -204,6 +207,7 @@ fn to_items(rule: &Rule, matches: Vec<Match>, home: &Path) -> Vec<Item> {
                 kind: String::new(),
                 after: String::new(),
                 owner: None,
+                warning: None,
             }]
         }
     }
